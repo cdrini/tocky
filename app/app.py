@@ -92,6 +92,11 @@ def requires_key(_ = Depends(authenticate)):
 PROCESS_MAX_TIMEOUT = 300
 DEFAULT_TOC_DETECTOR = 'ai_vision_detector'
 DEFAULT_EXTRACTORS: dict[JobType, str] = {'toc': 'ai_extractor', 'description': DescriptionExtractor.name}
+# Where the app's defaults (as on the Submit page) differ from the phases' own
+APP_DEFAULT_PHASE_OPTIONS: dict[str, dict] = {'ai_extractor': {'ocr_engine': 'azure'}}
+
+def with_app_default_options(phase: dict) -> dict:
+    return {**phase, 'options': {**APP_DEFAULT_PHASE_OPTIONS.get(phase['type'], {}), **(phase.get('options') or {})}}
 
 # Create a router with prefix from TOCKY_APPLICATION_ROOT
 tocky_router = APIRouter(prefix=env.TOCKY_APPLICATION_ROOT)
@@ -473,10 +478,10 @@ async def api_process(body: ProcessRequest, _=Depends(requires_key)):
     options = {
         'input_book': {'ia_id': body.ia_id},
         'job_type': body.job_type,
-        'extractor': body.extractor or {'type': DEFAULT_EXTRACTORS[body.job_type], 'options': {}},
+        'extractor': with_app_default_options(body.extractor or {'type': DEFAULT_EXTRACTORS[body.job_type]}),
     }
     if body.job_type == 'toc':
-        options['detector'] = body.detector or {'type': DEFAULT_TOC_DETECTOR, 'options': {}}
+        options['detector'] = with_app_default_options(body.detector or {'type': DEFAULT_TOC_DETECTOR})
     try:
         return await process_book(options, body.timeout)
     except TockyOptionsError as e:
