@@ -3,6 +3,7 @@ Description extraction: find the publisher's description (blurb) of a book, and 
 printed review quotes, in the OCR of the pages near its covers.
 """
 import concurrent.futures
+import dataclasses
 from dataclasses import dataclass, field
 import json
 import re
@@ -21,12 +22,25 @@ from tocky.utils.phase import AbstractPhase
 SYSTEM_PROMPT = """
 You read the OCR text of the first and last pages of a scanned book (covers, flaps, front matter, back matter).
 
-Return only JSON: {"description": string | null, "description_leafs": [leaf numbers], "reviews": [{"quote": string, "attribution": string | null}], "author_bios": [{"name": string | null, "bio": string, "leafs": [leaf numbers]}]}
+Return only JSON:
+{
+  "description": string | null,
+  "description_leafs": [leaf numbers],
+  "reviews": [{
+    "quote": string,
+    "attribution": string | null,
+    "authors": [{"name": string, "type": "person" | "organization", "description": string | null, "works": [string]}]
+  }],
+  "author_bios": [{"name": string | null, "bio": string, "leafs": [leaf numbers]}]
+}
 
 - description: the publisher's blurb describing the book, as printed (typically on the back cover or an inside flap). Copy it verbatim, fixing only obvious OCR errors and hyphenation across line breaks; join lines into normal paragraphs separated by a blank line. Do not include review quotes, author bios, prices, ISBNs or barcodes in it. null if there is no such blurb.
 - description_leafs: the leaf numbers of the pages the description was taken from.
-- reviews: printed praise of the book or author, e.g. "Riveting!" -Stephen King. Copy the quote verbatim; attribution is the person and/or publication as printed.
+- reviews: printed praise of the book or author, e.g. "Riveting!" -Stephen King. Copy the quote verbatim, without its surrounding quotation marks; attribution is the whole credit as printed, without the leading dash.
+  - authors: who the attribution credits, one entry each. name is just the person's or organization's name. type is "organization" for a publication, company or other organization, otherwise "person". description is the rest of what the attribution says about them, e.g. "author of *The Secret History*" or "*The Guardian*", or null if nothing. works lists the titles of any works the description names, without formatting, e.g. ["The Secret History"].
+  - For example, "—Foo Bar, author of Some Book" is {"name": "Foo Bar", "type": "person", "description": "author of *Some Book*", "works": ["Some Book"]}, and "—The New York Times" (attribution "*The New York Times*") is {"name": "The New York Times", "type": "organization", "description": null, "works": []}.
 - author_bios: each "About the author" text (typically on the back flap, back cover or last pages), one entry per person, e.g. the author and the illustrator or translator. name is the person it describes. Copy bio verbatim like the description, including the name when the text starts with it, and don't include photo credits. Empty if there are none.
+- Write description, quote, attribution, the authors' descriptions and bio in Markdown. The OCR has no formatting, so add only the standard formatting: italicize titles of books, newspapers, magazines, journals, films, TV series, albums and plays, and nothing else.
 - Never invent text that isn't in the OCR.
 """.strip()
 
@@ -43,9 +57,21 @@ class DescriptionExtractorOptions:
 
 
 @dataclass
+class ReviewAuthor:
+  name: str
+  type: Literal['person', 'organization'] = 'person'
+  description: str | None = None
+  """Markdown; the rest of what the attribution says about them, e.g. author of *Some Book*"""
+  works: list[str] = field(default_factory=list)
+  """Titles of the works the description names"""
+
+
+@dataclass
 class Review:
   quote: str
   attribution: str | None = None
+  """Markdown; the whole credit as printed"""
+  authors: list[ReviewAuthor] = field(default_factory=list)
 
 
 @dataclass
@@ -68,8 +94,8 @@ class DescriptionResult:
     return {
       'description': self.description,
       'description_leafs': self.description_leafs,
-      'reviews': [review.__dict__ for review in self.reviews],
-      'author_bios': [author_bio.__dict__ for author_bio in self.author_bios],
+      'reviews': [dataclasses.asdict(review) for review in self.reviews],
+      'author_bios': [dataclasses.asdict(author_bio) for author_bio in self.author_bios],
       'prompt_tokens': self.prompt_tokens,
       'completion_tokens': self.completion_tokens,
     }
@@ -123,7 +149,20 @@ class DescriptionExtractor(AbstractPhase[DescriptionExtractorOptions]):
       description=parsed.get('description') or None,
       description_leafs=[int(leaf) for leaf in parsed.get('description_leafs') or []],
       reviews=[
-        Review(quote=review['quote'], attribution=review.get('attribution'))
+        Review(
+          quote=review['quote'],
+          attribution=review.get('attribution'),
+          authors=[
+            ReviewAuthor(
+              name=author['name'],
+              type='organization' if author.get('type') == 'organization' else 'person',
+              description=author.get('description') or None,
+              works=author.get('works') or [],
+            )
+            for author in review.get('authors') or []
+            if author.get('name')
+          ],
+        )
         for review in parsed.get('reviews') or []
         if review.get('quote')
       ],

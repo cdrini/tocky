@@ -89,7 +89,21 @@
             margin-left: 0.5ch;
         }
         .author-bio__text {
-            white-space: pre-wrap;
+            margin: 0.5em 0 0;
+        }
+        .review-authors {
+            list-style: none;
+            margin: 0.25rem 0 0;
+            padding: 0;
+            font-size: 0.85em;
+            color: var(--p-text-muted-color);
+        }
+        .review-authors .pi {
+            font-size: 0.85em;
+            margin-right: 0.25em;
+        }
+        .review-authors__works {
+            font-style: italic;
         }
         .reviews blockquote {
             margin: 0 0 0.5rem 0;
@@ -184,14 +198,24 @@
                             <strong>{{ authorBio.name || 'Unknown' }}</strong>
                             <span v-if="authorBio.leafs?.length" class="author-bio__leafs">(leaf {{ authorBio.leafs.join(', ') }})</span>
                         </div>
-                        <div class="author-bio__text">{{ authorBio.bio }}</div>
+                        <p v-for="paragraph in toParagraphs(authorBio.bio)" class="author-bio__text"><tocky-md :content="paragraph"></tocky-md></p>
                     </div>
                 </p-fieldset>
 
                 <p-fieldset v-if="job.record.reviews?.length" :legend="`Reviews (${job.record.reviews.length})`" :toggleable="true" collapsed class="reviews">
                     <blockquote v-for="review in job.record.reviews">
-                        “{{ review.quote }}”
-                        <div v-if="review.attribution"><em>— {{ review.attribution }}</em></div>
+                        “<tocky-md :content="review.quote"></tocky-md>”
+                        <div v-if="review.attribution">— <tocky-md :content="review.attribution"></tocky-md></div>
+                        <ul v-if="review.authors?.length" class="review-authors">
+                            <li v-for="author in review.authors">
+                                <i :class="author.type === 'organization' ? 'pi pi-building' : 'pi pi-user'" :title="author.type"></i>
+                                <strong>{{ author.name }}</strong>
+                                <template v-if="author.description">, <tocky-md :content="author.description"></tocky-md></template>
+                                <span v-if="author.works?.length" class="review-authors__works">
+                                    (works: {{ author.works.join('; ') }})
+                                </span>
+                            </li>
+                        </ul>
                     </blockquote>
                 </p-fieldset>
 
@@ -343,6 +367,13 @@
             },
 
             methods: {
+                /**
+                 * @param {string} text
+                 * @returns {string[]} The text's paragraphs, which are separated by blank lines
+                 */
+                toParagraphs(text) {
+                    return (text || '').split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+                },
                 getImageUrl(leafNumber) {
                     return `${ROOT}/job_img?id=${this.job.id}&leaf=${leafNumber}`;
                 },
