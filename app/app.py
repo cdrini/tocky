@@ -7,15 +7,18 @@ from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi import APIRouter
 from typing import Optional, cast
+from pydantic import BaseModel, Field
 import json
 from pathlib import Path
 from app.db.utils import FIELD_EXPRESSIONS, DbContext, clear_dead_jobs, db_where_clause_from_params, init_db, db_select_from_params
 from app.worker import process_batches
+from app.process import process_book
 from tocky.phases import EXTRACTORS_BY_NAME
 from tocky.batches import Batch
 from tocky.bulk_processor import TockyOptionsError, build_phase_from_options, process_from_options
 from tocky.env import get_env
-from tocky.jobs import get_job_type
+from tocky.jobs import JobType, get_job_type
+from tocky.jobs.description import DescriptionExtractor
 from tocky.extractor.ai_extractor import AiExtractor
 from tocky.ocr import get_supported_engines
 from tocky.ocr.printer import print_ocr
@@ -85,6 +88,10 @@ def authenticate(request: Request):
 
 def requires_key(_ = Depends(authenticate)):
     pass
+
+PROCESS_MAX_TIMEOUT = 300
+DEFAULT_TOC_DETECTOR = 'ai_vision_detector'
+DEFAULT_EXTRACTORS: dict[JobType, str] = {'toc': 'ai_extractor', 'description': DescriptionExtractor.name}
 
 # Create a router with prefix from TOCKY_APPLICATION_ROOT
 tocky_router = APIRouter(prefix=env.TOCKY_APPLICATION_ROOT)
@@ -446,5 +453,33 @@ def submit_post(background_tasks: BackgroundTasks, background: bool = Query(Fals
             return state.to_response_dict()
         except TockyOptionsError as e:
             return JSONResponse({'success': False, 'message': str(e)}, status_code=400)
+
+class ProcessRequest(BaseModel):
+    ia_id: str
+    job_type: JobType = 'toc'
+    timeout: float = Field(60, ge=0, le=PROCESS_MAX_TIMEOUT)
+    """Seconds to wait for the job to finish before responding with its current state"""
+    detector: dict | None = None
+    """For TOC jobs, e.g. {"type": "ai_vision_detector", "options": {...}}"""
+    extractor: dict | None = None
+
+@tocky_router.post('/api/process')
+async def api_process(body: ProcessRequest, _=Depends(requires_key)):
+    """
+    Get a book's latest job of the given type, starting one if it has none (or its last one
+    errored), and wait up to `timeout` seconds for it to finish. Responds with `done: false` and
+    the job's current state if it's still running; call again to keep waiting on the same job.
+    """
+    options = {
+        'input_book': {'ia_id': body.ia_id},
+        'job_type': body.job_type,
+        'extractor': body.extractor or {'type': DEFAULT_EXTRACTORS[body.job_type], 'options': {}},
+    }
+    if body.job_type == 'toc':
+        options['detector'] = body.detector or {'type': DEFAULT_TOC_DETECTOR, 'options': {}}
+    try:
+        return await process_book(options, body.timeout)
+    except TockyOptionsError as e:
+        return JSONResponse({'success': False, 'message': str(e)}, status_code=400)
 
 app.include_router(tocky_router)
