@@ -40,6 +40,7 @@ Return only JSON:
   - authors: who the attribution credits, one entry each. name is just the person's or organization's name. type is "organization" for a publication, company or other organization, otherwise "person". description is the rest of what the attribution says about them, e.g. "author of *The Secret History*" or "*The Guardian*", or null if nothing. works lists the titles of any works the description names, without formatting, e.g. ["The Secret History"].
   - For example, "—Foo Bar, author of Some Book" is {"name": "Foo Bar", "type": "person", "description": "author of *Some Book*", "works": ["Some Book"]}, and "—The New York Times" (attribution "*The New York Times*") is {"name": "The New York Times", "type": "organization", "description": null, "works": []}.
 - author_bios: each "About the author" text (typically on the back flap, back cover or last pages), one entry per person, e.g. the author and the illustrator or translator. name is the person it describes. Copy bio verbatim like the description, including the name when the text starts with it, and don't include photo credits. Empty if there are none.
+- The OCR keeps the case as printed, and covers often set text in ALL CAPS for design. Normalize any ALL CAPS text to normal sentence or title case, keeping acronyms and initialisms (e.g. NASA, FBI) in capitals.
 - Write description, quote, attribution, the authors' descriptions and bio in Markdown. The OCR has no formatting, so add only the standard formatting: italicize titles of books, newspapers, magazines, journals, films, TV series, albums and plays, and nothing else.
 - Never invent text that isn't in the OCR.
 """.strip()
@@ -53,6 +54,10 @@ class DescriptionExtractorOptions:
   last_pages: int = 4
   """How many pages to read from the end of the book"""
   redo_ocr: bool = False
+  """Re-OCR every page read"""
+  redo_ocr_edge_pages: int = 2
+  """How many pages at each end of the book to re-OCR even when redo_ocr is off, since the
+  scan's OCR often misreads the designs and colours of the covers"""
   ocr_engine: Literal['easyocr', 'tesseract', 'azure'] = 'azure'
 
 
@@ -111,22 +116,29 @@ class DescriptionExtractor(AbstractPhase[DescriptionExtractorOptions]):
     super().__init__()
     self.P = DescriptionExtractorOptions()
 
-  def select_pages(self, ocaid: str) -> list[OcrPage]:
-    ocr_pages = get_ocr_pages(ocaid)
+  def select_pages(self, ocr_pages: list[OcrPage]) -> list[OcrPage]:
     if len(ocr_pages) <= self.P.first_pages + self.P.last_pages:
       return ocr_pages
     return ocr_pages[:self.P.first_pages] + ocr_pages[len(ocr_pages) - self.P.last_pages:]
 
-  def fetch_ocr(self, ocaid: str, page: OcrPage) -> str:
-    if self.P.redo_ocr:
+  def should_redo_ocr(self, page: OcrPage, total_pages: int) -> bool:
+    edge = self.P.redo_ocr_edge_pages
+    return self.P.redo_ocr or page.index < edge or page.index >= total_pages - edge
+
+  def fetch_ocr(self, ocaid: str, page: OcrPage, redo_ocr: bool) -> str:
+    if redo_ocr:
       from tocky.ocr import ocr_djvu_page
       return ocr_djvu_page(get_page_scan(ocaid, page.leaf_num), engine=self.P.ocr_engine)
     return get_djvu_page_at_index(ocaid, page.index) or ''
 
   def extract(self, ocaid: str) -> DescriptionResult:
-    self.pages = self.select_pages(ocaid)
+    ocr_pages = get_ocr_pages(ocaid)
+    self.pages = self.select_pages(ocr_pages)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-      self.raw_ocr = list(executor.map(lambda page: self.fetch_ocr(ocaid, page), self.pages))
+      self.raw_ocr = list(executor.map(
+        lambda page: self.fetch_ocr(ocaid, page, self.should_redo_ocr(page, len(ocr_pages))),
+        self.pages,
+      ))
 
     ocr_text = '\n\n'.join(
       f'=== LEAF {page.leaf_num}{f" ({page.page_type})" if page.page_type else ""} ===\n'

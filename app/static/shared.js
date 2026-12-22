@@ -157,6 +157,9 @@ TockyShared.DESCRIPTION_EXTRACTOR = {
         redo_ocr: {
             value: false,
         },
+        redo_ocr_edge_pages: {
+            value: 2,
+        },
         ocr_engine: {
             value: "azure",
             options: TockyShared.CONF.OCR_ENGINES,

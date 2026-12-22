@@ -495,11 +495,15 @@
                         Redo OCR <i class="ui icon question circle outline" v-tooltip="`Re-generate the OCR of every page read, rather than using archive.org's. Slower, but can read covers better.`"></i>
                     </label>
                     <p-float-label>
+                        <p-input-number v-model="descriptionExtractor.options.redo_ocr_edge_pages.value" mode="decimal" :min="0" :max="10" :disabled="descriptionExtractor.options.redo_ocr.value"></p-input-number>
+                        <label>Redo OCR of Edge Pages <i class="ui icon question circle outline" v-tooltip="`Re-generate the OCR of this many pages at each end of the book, even without Redo OCR. Covers often have designs and colours that archive.org's OCR misreads.`"></i></label>
+                    </p-float-label>
+                    <p-float-label>
                         <p-select
                             overlay-class="block-options"
                             v-model="descriptionExtractor.options.ocr_engine.value"
                             :options="descriptionExtractor.options.ocr_engine.options"
-                            :disabled="!descriptionExtractor.options.redo_ocr.value"
+                            :disabled="!descriptionExtractor.options.redo_ocr.value && !descriptionExtractor.options.redo_ocr_edge_pages.value"
                             option-disabled="disabled"
                             option-label="name"
                             option-value="name"
